@@ -83,6 +83,7 @@ A portal of mind games, built for **learning and improving**, not just playing. 
 
 ## Phase 9 (eleven more games, bots and an admin page)
 - **New games:** Word Guess, Starfield, Reversi, Checkers, Number Merge, Mahjong Tiles, Minefield, Picture Logic, Binary Grid, Math Sprint and Type Race. Reversi and Checkers can be played online with a room code.
+- **Slambook** (`src/games/slambook`): one question a page for two friends. A page opens as soon as both have answered it. Books with friends live in the account and need `20261229000000_slambook.sql` (run `supabase/setup.sql` again in the SQL Editor). Books shared with a link need no account and no database: they stay on the two devices and swap answers while both are open.
 - **Bots:** 60 computer players with realistic names appear on leaderboards as targets, and as "bots ready to play" on the home page. They always carry a 🤖 badge, get no rank, and are never added to player numbers.
 - **Admin page (`/admin`):** real players (online now, active, new, hours, per game) and bots shown separately, a player list, and bot controls.
 
