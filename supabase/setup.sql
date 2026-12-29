@@ -2566,156 +2566,105 @@ begin
 end $$;
 
 -- ============================================================================
--- 20261229000000_slambook.sql
+-- 20261230000000_audit.sql
 -- ============================================================================
 -- ============================================================
--- Slambook: two friends answer the same pages. An answer stays on the server, unseen,
--- until the other person has answered that page too.
--- The tables have no policies on purpose: everything goes through the functions below,
--- so a sealed answer can never be read from the browser.
+-- Audit fixes. Each one closes something a signed-in player could do by calling the
+-- database directly instead of using the site.
 -- ============================================================
-create table if not exists public.slam_answers (
-  author_id uuid not null references public.profiles (id) on delete cascade,
-  friend_id uuid not null references public.profiles (id) on delete cascade,
-  page text not null check (page ~ '^[a-z0-9]{1,12}\.[a-z0-9]{1,20}$'),
-  answer text, -- null: erased
-  react text check (char_length(react) <= 8), -- put on this answer by the friend
-  updated_at timestamptz not null default now(),
-  primary key (author_id, friend_id, page),
-  check (author_id <> friend_id)
-);
-create table if not exists public.slam_questions (
-  id uuid primary key default gen_random_uuid(),
-  author_id uuid not null references public.profiles (id) on delete cascade,
-  friend_id uuid not null references public.profiles (id) on delete cascade,
-  question text not null check (char_length(question) between 1 and 200),
-  answer text check (char_length(answer) between 1 and 600),
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  check (author_id <> friend_id)
-);
-create index if not exists slam_answers_friend_idx on public.slam_answers (friend_id, author_id);
-create index if not exists slam_questions_pair_idx on public.slam_questions (author_id, friend_id);
-create index if not exists slam_questions_friend_idx on public.slam_questions (friend_id, author_id);
-alter table public.slam_answers enable row level security;
-alter table public.slam_questions enable row level security;
-revoke all on public.slam_answers, public.slam_questions from anon, authenticated;
 
--- Only accepted friends share a book.
-create or replace function public.slam_check(p_friend uuid)
-returns uuid language plpgsql stable security definer set search_path = public as $$
+-- 1. Friend requests: only through the functions. Direct writes let a player forge a
+--    friendship with anyone, skip the daily limit, and delete a block placed on them.
+drop policy if exists "Send friend requests" on public.friendships;
+drop policy if exists "Addressee answers a request" on public.friendships;
+drop policy if exists "Either side removes a friendship" on public.friendships;
+revoke insert, update, delete on public.friendships from anon, authenticated;
+
+-- 2. Computer games may only name the player who saves them, and never count for ratings.
+drop policy if exists "Users create their own AI games" on public.games;
+create policy "Users create their own AI games" on public.games for insert with check (
+  auth.uid() = created_by and opponent_type = 'ai' and not coalesce(rated, false)
+  and (white_id is null or white_id = auth.uid()) and (black_id is null or black_id = auth.uid()));
+drop policy if exists "Users update their own AI games" on public.games;
+create policy "Users update their own AI games" on public.games for update
+  using (auth.uid() = created_by and opponent_type = 'ai')
+  with check (auth.uid() = created_by and opponent_type = 'ai' and not coalesce(rated, false)
+    and (white_id is null or white_id = auth.uid()) and (black_id is null or black_id = auth.uid()));
+
+-- 3. Saves: replacing a slot is always allowed (it failed once all 20 were used), and one
+--    account cannot fill the database by inventing game names.
+create or replace function public.game_saves_limit()
+returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if auth.uid() is null then raise exception 'Sign in first'; end if;
-  if not exists (
-    select 1 from friendships f where f.status = 'accepted'
-      and ((f.requester_id = auth.uid() and f.addressee_id = p_friend) or (f.requester_id = p_friend and f.addressee_id = auth.uid()))
-  ) then raise exception 'You need to be friends to share a slambook'; end if;
-  return auth.uid();
+  if exists (select 1 from game_saves where user_id = new.user_id and game_key = new.game_key and slot = new.slot) then return new; end if;
+  if (select count(*) from game_saves where user_id = new.user_id and game_key = new.game_key) >= 20 then
+    raise exception 'A game can keep at most 20 save slots.';
+  end if;
+  if (select count(*) from game_saves where user_id = new.user_id) >= 200 then
+    raise exception 'This account has too many saves.';
+  end if;
+  return new;
 end;
 $$;
 
--- One book. Returns null when nothing changed since p_version.
-create or replace function public.slam_book(p_friend uuid, p_version text default null)
-returns jsonb language plpgsql stable security definer set search_path = public as $$
+-- 4. Reports: only opponents from a real game count towards the automatic hold. Before,
+--    three accounts that never played someone could hide that person from the leaderboards.
+create or replace function public.report_player(p_user uuid, p_game uuid, p_reason text, p_details text)
+returns void language plpgsql security definer set search_path = public as $$
 declare
-  uid uuid := slam_check(p_friend);
-  v text;
+  uid uuid := auth.uid();
 begin
-  select count(*) || ':' || coalesce(sum(extract(epoch from x.updated_at)), 0) into v from (
-    select updated_at from slam_answers where (author_id = uid and friend_id = p_friend) or (author_id = p_friend and friend_id = uid)
-    union all
-    select updated_at from slam_questions where (author_id = uid and friend_id = p_friend) or (author_id = p_friend and friend_id = uid)
-  ) x;
-  if v = p_version then return null; end if;
-  return jsonb_build_object(
-    'version', v,
-    'pages', coalesce((
-      select jsonb_object_agg(coalesce(m.page, t.page), jsonb_strip_nulls(jsonb_build_object(
-        'mine', m.answer,
-        'ready', case when t.answer is not null then true end,
-        'theirs', case when m.answer is not null then t.answer end,
-        'react', case when m.answer is not null then t.react end,
-        'got', case when t.answer is not null then m.react end)))
-      from (select * from slam_answers where author_id = uid and friend_id = p_friend and answer is not null) m
-      full join (select * from slam_answers where author_id = p_friend and friend_id = uid and answer is not null) t on t.page = m.page
-    ), '{}'::jsonb),
-    'asks', coalesce((
-      select jsonb_agg(jsonb_build_object('id', q.id, 'mine', q.author_id = uid, 'q', q.question, 'a', q.answer) order by q.created_at desc)
-      from slam_questions q where (q.author_id = uid and q.friend_id = p_friend) or (q.author_id = p_friend and q.friend_id = uid)
-    ), '[]'::jsonb));
-end;
-$$;
-
--- Counts for the list of friends.
-create or replace function public.slam_books()
-returns table (friend_id uuid, turn int, waiting int, opened int)
-language sql stable security definer set search_path = public as $$
-  with fr as (
-    select case when f.requester_id = auth.uid() then f.addressee_id else f.requester_id end as id
-    from friendships f where f.status = 'accepted' and auth.uid() in (f.requester_id, f.addressee_id)
-  ), p as (
-    select fr.id, a.page, bool_or(a.author_id = auth.uid()) as mine, bool_or(a.author_id = fr.id) as theirs
-    from fr join slam_answers a on a.answer is not null
-      and ((a.author_id = auth.uid() and a.friend_id = fr.id) or (a.author_id = fr.id and a.friend_id = auth.uid()))
-    group by fr.id, a.page
-  )
-  select fr.id,
-    (select count(*) from p where p.id = fr.id and p.theirs and not p.mine)::int
-      + (select count(*) from slam_questions q where q.author_id = fr.id and q.friend_id = auth.uid() and q.answer is null)::int,
-    (select count(*) from p where p.id = fr.id and p.mine and not p.theirs)::int,
-    (select count(*) from p where p.id = fr.id and p.mine and p.theirs)::int
-  from fr;
-$$;
-
--- Write, change or (with null) erase my answer to a page.
-create or replace function public.slam_answer(p_friend uuid, p_page text, p_answer text)
-returns void language plpgsql security definer set search_path = public as $$
-declare uid uuid := slam_check(p_friend);
-begin
-  p_answer := nullif(btrim(p_answer), '');
-  if char_length(p_answer) > 600 and (char_length(p_answer) > 60000 or p_answer !~ '^data:image/png;base64,[A-Za-z0-9+/=]+$') then
-    raise exception 'That answer is too long';
+  if uid is null then raise exception 'Sign in first'; end if;
+  if p_user = uid then raise exception 'You cannot report yourself'; end if;
+  if (select count(*) from reports where reporter_id = uid and created_at > now() - interval '1 day') >= 10 then
+    raise exception 'Too many reports today';
   end if;
-  if p_answer is null then
-    update slam_answers set answer = null, react = null, updated_at = clock_timestamp() where author_id = uid and friend_id = p_friend and page = p_page;
-    return;
+  if p_game is not null and not exists (select 1 from games where id = p_game and uid in (white_id, black_id) and p_user in (white_id, black_id)) then
+    raise exception 'You can only report opponents from your own games';
   end if;
-  if (select count(*) from slam_answers where author_id = uid and friend_id = p_friend and page <> p_page) >= 300 then raise exception 'This book is full'; end if;
-  insert into slam_answers (author_id, friend_id, page, answer, updated_at) values (uid, p_friend, p_page, p_answer, clock_timestamp())
-  on conflict (author_id, friend_id, page) do update set answer = excluded.answer, updated_at = excluded.updated_at;
+  insert into reports (reporter_id, reported_id, game_id, reason, details)
+  values (uid, p_user, p_game, p_reason, nullif(trim(p_details), ''))
+  on conflict do nothing;
+  -- Several independent engine reports put the account on hold (hidden from
+  -- leaderboards, no rated tournaments) until a moderator reviews it.
+  if p_reason = 'engine' and (select count(distinct reporter_id) from reports
+      where reported_id = p_user and reason = 'engine' and status = 'open' and game_id is not null and created_at > now() - interval '30 days') >= 3 then
+    update profiles set fair_play_hold = true where id = p_user;
+  end if;
 end;
 $$;
 
--- React to the friend's answer, once the page is open. Null takes it back.
-create or replace function public.slam_react(p_friend uuid, p_page text, p_react text)
-returns void language plpgsql security definer set search_path = public as $$
-declare uid uuid := slam_check(p_friend);
+-- 5. "Magnus" and "magnus" are the same name: profiles are looked up without regard to case.
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  wanted text := new.raw_user_meta_data ->> 'username';
 begin
-  update slam_answers t set react = nullif(p_react, ''), updated_at = clock_timestamp()
-  where t.author_id = p_friend and t.friend_id = uid and t.page = p_page and t.answer is not null
-    and exists (select 1 from slam_answers m where m.author_id = uid and m.friend_id = p_friend and m.page = p_page and m.answer is not null);
+  -- Keep the username only if it is valid and free; otherwise leave it null.
+  if wanted is not null
+     and (wanted !~ '^[A-Za-z0-9_]{3,20}$'
+          or exists (select 1 from public.profiles where lower(username) = lower(wanted))) then
+    wanted := null;
+  end if;
+  insert into public.profiles (id, username, avatar_url)
+  values (new.id, wanted, new.raw_user_meta_data ->> 'avatar_url');
+  return new;
 end;
 $$;
-
-create or replace function public.slam_ask(p_friend uuid, p_question text)
-returns void language plpgsql security definer set search_path = public as $$
-declare uid uuid := slam_check(p_friend);
+do $$
 begin
-  if (select count(*) from slam_questions where author_id = uid and friend_id = p_friend) >= 100 then raise exception 'That is a lot of questions. The book is full'; end if;
-  insert into slam_questions (author_id, friend_id, question) values (uid, p_friend, btrim(p_question));
+  if exists (select 1 from public.profiles where username is not null group by lower(username) having count(*) > 1) then
+    raise warning 'Some usernames differ only in capitals. Rename one of each pair, then run this file again.';
+  else
+    create unique index if not exists profiles_username_lower_idx on public.profiles (lower(username));
+  end if;
 end;
 $$;
 
-create or replace function public.slam_reply(p_friend uuid, p_id uuid, p_answer text)
-returns void language plpgsql security definer set search_path = public as $$
-declare uid uuid := slam_check(p_friend);
-begin
-  update slam_questions set answer = btrim(p_answer), updated_at = clock_timestamp() where id = p_id and friend_id = uid and author_id = p_friend;
-end;
-$$;
-
-revoke execute on function public.slam_check(uuid) from public, anon, authenticated;
-revoke execute on function public.slam_book(uuid, text), public.slam_books(), public.slam_answer(uuid, text, text),
-  public.slam_react(uuid, text, text), public.slam_ask(uuid, text), public.slam_reply(uuid, uuid, text) from public, anon;
-grant execute on function public.slam_book(uuid, text), public.slam_books(), public.slam_answer(uuid, text, text),
-  public.slam_react(uuid, text, text), public.slam_ask(uuid, text), public.slam_reply(uuid, uuid, text) to authenticated;
+-- 6. Slambook was on the site for a short time and is gone. Remove what it stored.
+drop function if exists public.slam_book(uuid, text), public.slam_books(), public.slam_answer(uuid, text, text),
+  public.slam_react(uuid, text, text), public.slam_ask(uuid, text), public.slam_reply(uuid, uuid, text), public.slam_check(uuid);
+drop table if exists public.slam_answers, public.slam_questions;
+delete from public.game_saves where game_key = 'slambook';
+delete from public.game_scores where game_key = 'slambook';
+delete from public.play_time where game_key = 'slambook';

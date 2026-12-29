@@ -20,26 +20,3 @@ export const CONTACT = {
   // Shown in the dialog so people know what to expect.
   replyNote: 'We usually reply within a day or two.',
 }
-
-export interface GameEntry {
-  key: string
-  name: string
-  description: string
-  path: string
-  available: boolean
-  emoji: string
-}
-
-export const GAMES: GameEntry[] = [
-  {
-    key: 'chess',
-    name: 'Chess',
-    description: 'Play the AI, review your games with Stockfish, and sharpen your skills.',
-    path: '/chess',
-    available: true,
-    emoji: '♞',
-  },
-  { key: 'sudoku', name: 'Sudoku', description: 'Logic puzzles from easy to expert, plus a daily puzzle and leaderboards.', path: '/sudoku', available: true, emoji: '🔢' },
-  { key: 'memory', name: 'Memory', description: 'Find the pairs in as few moves as you can. Train recall and focus.', path: '/memory', available: true, emoji: '🧠' },
-  { key: 'go', name: 'Go', description: 'The ancient game of territory.', path: '#', available: false, emoji: '⚫' },
-]

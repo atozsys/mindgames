@@ -13,7 +13,6 @@ export const DIFFICULTIES: { key: Difficulty; label: string; clues: number; size
   { key: 'expert', label: 'Expert', clues: 23, size: 9 },
 ]
 
-export const sizeOf = (d: Difficulty) => DIFFICULTIES.find((x) => x.key === d)?.size ?? 9
 
 export interface Shape {
   n: number
@@ -56,7 +55,6 @@ export function rng(seed: number) {
 }
 
 /** Peers (same row, column or box) for 9×9; kept for existing callers. */
-export const PEERS = shape(9).peers
 
 const bitCount = (x: number) => {
   let c = 0
@@ -134,11 +132,6 @@ export function countSolutions(grid: Grid, limit = 2, out?: Grid, random?: () =>
   }
   solveRec()
   return count
-}
-
-export function solve(grid: Grid): Grid | null {
-  const out = new Array(grid.length).fill(0)
-  return countSolutions(grid, 1, out) ? out : null
 }
 
 /** Make a puzzle with a unique solution and about the target number of clues. */

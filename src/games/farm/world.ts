@@ -400,7 +400,6 @@ export function plantMaterial(map: THREE.Texture, w: Weather, tint = '#ffffff') 
   m.alphaToCoverage = true
   return weather(m, w, { wind: 'grass', leafy: true }) as THREE.MeshStandardMaterial
 }
-export const plantDepth = (map: THREE.Texture, w: Weather) => windyDepth(map, w, 'grass')
 
 function scatter(scene: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, spots: THREE.Matrix4[], colors?: THREE.Color[], shadow?: THREE.Material | false) {
   const m = new THREE.InstancedMesh(geo, mat, Math.max(1, spots.length))

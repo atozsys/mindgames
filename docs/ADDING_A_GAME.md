@@ -147,7 +147,6 @@ Everything a game needs is inside `src/games/<key>/`. To change one game, only o
 | Word Guess | `src/games/word-guess` | `WordGuess.tsx`, `engine.ts`, `answers.ts` (only append), `dict4/5/6.ts` |
 | Starfield | `src/games/starfield` | `Starfield.tsx`, `engine.ts` (single-solution generator) |
 | Reversi | `src/games/reversi` | `Reversi.tsx`, `engine.ts` (rules for `platform/duel.ts`) |
-| Slambook | `src/games/slambook` | `book.ts` (the pages: edit questions here, keep the ids), `Slambook.tsx`, `Page.tsx`, `useBook.ts` (account and link storage) |
 | Checkers | `src/games/checkers` | `Checkers.tsx`, `engine.ts` (three rule sets) |
 | Number Merge | `src/games/number-merge` | `NumberMerge.tsx`, `engine.ts` |
 | Mahjong Tiles | `src/games/mahjong-tiles` | `MahjongTiles.tsx`, `Face.tsx`, `engine.ts` (layouts, winnable deals) |

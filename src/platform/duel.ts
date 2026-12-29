@@ -72,13 +72,13 @@ export const LEVELS: Record<number, { depth: number; ms: number; slip: number }>
 // Online rooms: moves are broadcast on a Supabase Realtime channel. Nothing is stored.
 // ---------------------------------------------------------------------------
 type Msg = { from: string; t: 'hello' | 'sync' | 'move' | 'full' | 'bye' | 'again'; name?: string; to?: string; moves?: string[]; n?: number; m?: string; game?: number }
-export interface Wire<M> { send: (m: M) => void; close: () => void }
+interface Wire { send: (m: Msg) => void; close: () => void }
 
-export function openWire<M>(room: string, onMsg: (m: M) => void, onReady: () => void, onError: () => void): Wire<M> {
+function openWire(room: string, onMsg: (m: Msg) => void, onReady: () => void, onError: () => void): Wire {
   if (supabase) {
     const sb = supabase
     const ch = sb.channel(`room-${room}`, { config: { broadcast: { self: false } } })
-    ch.on('broadcast', { event: 'm' }, ({ payload }) => onMsg(payload as M)).subscribe((st) => {
+    ch.on('broadcast', { event: 'm' }, ({ payload }) => onMsg(payload as Msg)).subscribe((st) => {
       if (st === 'SUBSCRIBED') onReady()
       else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') onError()
     })
@@ -86,7 +86,7 @@ export function openWire<M>(room: string, onMsg: (m: M) => void, onReady: () => 
   }
   // No server configured: two tabs of the same browser can still play.
   const bc = new BroadcastChannel(`room-${room}`)
-  bc.onmessage = (e) => onMsg(e.data as M)
+  bc.onmessage = (e) => onMsg(e.data as Msg)
   setTimeout(onReady, 0)
   return { send: (m) => bc.postMessage(m), close: () => bc.close() }
 }
@@ -127,7 +127,7 @@ export function useDuel<S>(key: string, rules: Rules<S>, opp: Opponent, myName: 
   const ready = opp.kind !== 'online' || net?.status === 'playing'
   const myTurn = result === null && ready && (me === null || rules.turn(state) === me)
 
-  const wire = useRef<Wire<Msg> | null>(null)
+  const wire = useRef<Wire | null>(null)
   const id = useRef('')
   const latest = useRef({ moves, round })
   useEffect(() => { latest.current = { moves, round } }, [moves, round])
@@ -172,7 +172,7 @@ export function useDuel<S>(key: string, rules: Rules<S>, opp: Opponent, myName: 
     let other = ''
     let hello = 0
     const send = (m: Omit<Msg, 'from'>) => w.send({ from: id.current, name: myName, ...m })
-    const w = openWire<Msg>(
+    const w = openWire(
       `${key}-${code}`,
       (m) => {
         if (closed || m.from === mine || (m.to && m.to !== mine)) return
